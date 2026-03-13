@@ -1,0 +1,359 @@
+services:
+  # ─── Infrastructure ───
+  postgres:
+    image: postgres:16-alpine
+    container_name: ecom-postgres
+    environment:
+      POSTGRES_USER: ecommerce
+      POSTGRES_PASSWORD: ecommerce_secret_2024
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/scripts/init-databases.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ecommerce" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ecom-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: ecom-redis
+    command: redis-server --requirepass redis_secret_2024
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: [ "CMD", "redis-cli", "-a", "redis_secret_2024", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ecom-network
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: ecom-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ecommerce
+      RABBITMQ_DEFAULT_PASS: rabbitmq_secret_2024
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: [ "CMD", "rabbitmq-diagnostics", "check_running" ]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    networks:
+      - ecom-network
+
+  # ─── Backend Services ───
+  auth-service:
+    build:
+      context: ./backend/services/auth-service
+      dockerfile: Dockerfile
+    container_name: ecom-auth
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://ecommerce:ecommerce_secret_2024@postgres:5432/auth_db
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: redis_secret_2024
+      RABBITMQ_URL: amqp://ecommerce:rabbitmq_secret_2024@rabbitmq:5672
+      JWT_ACCESS_SECRET: super-secret-access-key-change-me
+      JWT_REFRESH_SECRET: super-secret-refresh-key-change-me
+      JWT_ACCESS_EXPIRY: 15m
+      JWT_REFRESH_EXPIRY: 7d
+      FRONTEND_URL: http://localhost:4000
+      PORT: 3001
+    ports:
+      - "3001:3001"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://localhost:3001/health || exit 1" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - ecom-network
+
+  user-service:
+    build:
+      context: ./backend/services/user-service
+      dockerfile: Dockerfile
+    container_name: ecom-user
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://ecommerce:ecommerce_secret_2024@postgres:5432/user_db
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: redis_secret_2024
+      RABBITMQ_URL: amqp://ecommerce:rabbitmq_secret_2024@rabbitmq:5672
+      JWT_ACCESS_SECRET: super-secret-access-key-change-me
+      FRONTEND_URL: http://localhost:4000
+      PORT: 3002
+    ports:
+      - "3002:3002"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://localhost:3002/health || exit 1" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - ecom-network
+
+  product-service:
+    build:
+      context: ./backend/services/product-service
+      dockerfile: Dockerfile
+    container_name: ecom-product
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://ecommerce:ecommerce_secret_2024@postgres:5432/product_db
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: redis_secret_2024
+      RABBITMQ_URL: amqp://ecommerce:rabbitmq_secret_2024@rabbitmq:5672
+      FRONTEND_URL: http://localhost:4000
+      PORT: 3003
+    ports:
+      - "3003:3003"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://localhost:3003/health || exit 1" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - ecom-network
+
+  cart-service:
+    build:
+      context: ./backend/services/cart-service
+      dockerfile: Dockerfile
+    container_name: ecom-cart
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://ecommerce:ecommerce_secret_2024@postgres:5432/cart_db
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: redis_secret_2024
+      RABBITMQ_URL: amqp://ecommerce:rabbitmq_secret_2024@rabbitmq:5672
+      PRODUCT_SERVICE_URL: http://product-service:3003
+      FRONTEND_URL: http://localhost:4000
+      PORT: 3004
+    ports:
+      - "3004:3004"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://localhost:3004/health || exit 1" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      product-service:
+        condition: service_healthy
+    networks:
+      - ecom-network
+
+  order-service:
+    build:
+      context: ./backend/services/order-service
+      dockerfile: Dockerfile
+    container_name: ecom-order
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://ecommerce:ecommerce_secret_2024@postgres:5432/order_db
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: redis_secret_2024
+      RABBITMQ_URL: amqp://ecommerce:rabbitmq_secret_2024@rabbitmq:5672
+      PRODUCT_SERVICE_URL: http://product-service:3003
+      CART_SERVICE_URL: http://cart-service:3004
+      FRONTEND_URL: http://localhost:4000
+      PORT: 3005
+    ports:
+      - "3005:3005"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://localhost:3005/health || exit 1" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - ecom-network
+
+  payment-service:
+    build:
+      context: ./backend/services/payment-service
+      dockerfile: Dockerfile
+    container_name: ecom-payment
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://ecommerce:ecommerce_secret_2024@postgres:5432/payment_db
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: redis_secret_2024
+      RABBITMQ_URL: amqp://ecommerce:rabbitmq_secret_2024@rabbitmq:5672
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-sk_test_your_stripe_key}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-whsec_your_webhook_secret}
+      FRONTEND_URL: http://localhost:4000
+      PORT: 3006
+    ports:
+      - "3006:3006"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://localhost:3006/health || exit 1" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - ecom-network
+
+  notification-service:
+    build:
+      context: ./backend/services/notification-service
+      dockerfile: Dockerfile
+    container_name: ecom-notification
+    restart: unless-stopped
+    environment:
+      RABBITMQ_URL: amqp://ecommerce:rabbitmq_secret_2024@rabbitmq:5672
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-noreply@ecommerce.com}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-your-app-password}
+      SMTP_FROM: ${SMTP_FROM:-"E-Commerce <noreply@ecommerce.com>"}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:4000}
+      PORT: 3007
+    ports:
+      - "3007:3007"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://localhost:3007/health || exit 1" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - ecom-network
+
+  api-gateway:
+    build:
+      context: ./backend/services/api-gateway
+      dockerfile: Dockerfile
+    container_name: ecom-gateway
+    restart: unless-stopped
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: redis_secret_2024
+      JWT_ACCESS_SECRET: super-secret-access-key-change-me
+      AUTH_SERVICE_URL: http://auth-service:3001
+      USER_SERVICE_URL: http://user-service:3002
+      PRODUCT_SERVICE_URL: http://product-service:3003
+      CART_SERVICE_URL: http://cart-service:3004
+      ORDER_SERVICE_URL: http://order-service:3005
+      PAYMENT_SERVICE_URL: http://payment-service:3006
+      NOTIFICATION_SERVICE_URL: http://notification-service:3007
+      FRONTEND_URL: http://localhost:4000
+      PORT: 3000
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://localhost:3000/health || exit 1" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      user-service:
+        condition: service_healthy
+      product-service:
+        condition: service_healthy
+      cart-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+      notification-service:
+        condition: service_healthy
+    networks:
+      - ecom-network
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:3000
+        NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-pk_test_your_stripe_publishable_key}
+    container_name: ecom-frontend
+    restart: unless-stopped
+    environment:
+      API_GATEWAY_URL: http://api-gateway:3000
+      NODE_ENV: production
+    ports:
+      - "4000:3000"
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    networks:
+      - ecom-network
+
+volumes:
+  postgres_data:
+  redis_data:
+  rabbitmq_data:
+
+
+networks:
+  ecom-network:
+    driver: bridge
